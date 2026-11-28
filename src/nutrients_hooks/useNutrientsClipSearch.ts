@@ -2,10 +2,10 @@ import { useState, useRef, useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import type { AppDispatch, RootState } from '../nutrients_store';
 import { nutrients_setTextEmbeddings } from '../nutrients_store/nutrients_listSlice';
-import { nutrients_cosineSimilarity } from '../nutrients_modules/nutrients_math';
+import { nutrients_cosineSimilarity, nutrients_softmax } from '../nutrients_modules/nutrients_math';
 
-// Порог косинусного сходства для SigLIP (из-за Sigmoid вместо Softmax значения обычно 0.01 - 0.15)
-export const NUTRIENTS_CLIP_THRESHOLD = 0.03;
+// Порог вероятности совпадения (0.4 - 0.9 по заданию)
+export const NUTRIENTS_CLIP_THRESHOLD = 0.4;
 // Максимальное количество возвращаемых карточек (TopK)
 export const NUTRIENTS_CLIP_TOP_K = 3;
 
@@ -97,14 +97,20 @@ export const useNutrientsClipSearch = (items: any[]) => {
   let displayedItems = items;
 
   if (imageEmbedding) {
+    const rawScores = items.map((item) => {
+      const id = item.id ?? item.nutrients_id;
+      const textVec = cachedTextEmbeddings[id];
+      return textVec ? nutrients_cosineSimilarity(imageEmbedding, textVec) : -1;
+    });
+
+    const probabilities = nutrients_softmax(rawScores, 50);
+
     displayedItems = items
-      .map((item) => {
-        const id = item.id ?? item.nutrients_id;
-        const textVec = cachedTextEmbeddings[id];
-        const score = textVec ? nutrients_cosineSimilarity(imageEmbedding, textVec) : 0;
-        return { ...item, similarityScore: score };
-      })
-      .filter((item) => item.similarityScore >= NUTRIENTS_CLIP_THRESHOLD)
+      .map((item, idx) => ({
+        ...item,
+        similarityScore: probabilities[idx],
+      }))
+      .filter((item, idx) => rawScores[idx] > 0.02 && item.similarityScore >= NUTRIENTS_CLIP_THRESHOLD)
       .sort((a, b) => b.similarityScore - a.similarityScore)
       .slice(0, NUTRIENTS_CLIP_TOP_K);
   }
